@@ -76,14 +76,14 @@ An early version picked where to start each batch of nonces with a small graph s
 
 ## Set it up
 
-1. Open `ESP8266_miner_optimized.ino`, select your ESP8266 board and upload.
+1. Open `ESP8266_miner_optimized/ESP8266_miner_optimized.ino`, select your ESP8266 board and upload.
 2. Open the serial monitor at 115200 baud. It prints the setup network name (`ESP8266-Miner-Setup`) and its password (`miner-` plus the chip ID).
 3. Join the setup network and fill in the WiFi, pool host, port and **your own** wallet address. A `stratum+tcp://` prefix on the host is removed before connecting.
 4. Without a wallet address the miner does not mine: it opens the setup page again on every boot.
 
 ## Test
 
-The protocol code (`stratum.h`, `stratum.cpp`) has no Arduino types, so it builds on a PC. The test needs `g++` and OpenSSL (`libssl-dev`):
+The protocol code (`ESP8266_miner_optimized/stratum.h` and `stratum.cpp`) has no Arduino types, so it builds on a PC. The test needs `g++` and OpenSSL (`libssl-dev`):
 
 ```
 ./test.sh
@@ -95,13 +95,14 @@ It checks hex decoding, coinbase assembly, the merkle root, the block header, th
 
 - The setup page password comes from the chip ID. The chip ID is the last 3 bytes of the MAC address, which the setup network broadcasts, so someone nearby who knows this scheme can work it out. Keep the setup page closed when you do not use it.
 - The setup page fields show the built-in defaults, not your saved values. If you open it again, enter the wallet again.
-- The firmware has not been compiled in this repo's checks (there is no ESP8266 toolchain in the test). Only the protocol code is tested, on a PC.
+- The firmware compiles with no warnings in the sketch (arduino-cli 1.6.0, ESP8266 core 3.1.2, NodeMCU board, WiFiManager 2.0.17, ArduinoJson 6.21.5, Crypto 0.4.0), but it has not been run on a board. `test.sh` does not compile it; only the protocol code is tested, on a PC.
 
 ## Layout
 
 ```
-ESP8266_miner_optimized.ino     the firmware (WiFi, setup page, pool connection, hash loop)
-stratum.h, stratum.cpp          protocol logic: coinbase, merkle root, header, target
+ESP8266_miner_optimized/         the Arduino sketch folder
+  ESP8266_miner_optimized.ino   the firmware (WiFi, setup page, pool connection, hash loop)
+  stratum.h, stratum.cpp        protocol logic: coinbase, merkle root, header, target
 test/test_stratum.cpp           host test with real Bitcoin block vectors
 test.sh                         builds and runs the host test
 ESP8266_Bitcoin_DIJKSTRA.md     why the nonce-ordering idea was removed

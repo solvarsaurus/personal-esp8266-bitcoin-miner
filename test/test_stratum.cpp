@@ -1,7 +1,7 @@
 // Host test for stratum.cpp. Run: ./test.sh
 // Vectors: Bitcoin blocks 0 and 1 (public chain data). Each block vector
 // checks itself: a wrong field cannot give the known block hash or merkle root.
-#include "../stratum.h"
+#include "../ESP8266_miner_optimized/stratum.h"
 #include <openssl/sha.h>
 #include <stdio.h>
 #include <string.h>
