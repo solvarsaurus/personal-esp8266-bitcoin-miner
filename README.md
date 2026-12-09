@@ -1,8 +1,9 @@
-<h1 align="center">ESP8266 Bitcoin Miner (learning project)</h1>
-
 <p align="center">
-  <b>A Bitcoin Stratum client on a small WiFi microcontroller, built to learn how pool mining works.</b>
+  <img src="docs/assets/logo.jpg" alt="Logo: the letter S with an ESP32 board, wires and an SSD" width="180">
 </p>
+
+<h1 align="center">ESP8266 Bitcoin Miner (learning project)</h1>
+<p align="center"><b>A Bitcoin Stratum client on a small WiFi microcontroller, built to learn how pool mining works.</b></p>
 
 <p align="center">
   <img alt="ESP8266" src="https://img.shields.io/badge/board-ESP8266-E7352C?logo=espressif&logoColor=white">
@@ -17,16 +18,55 @@
 
 Firmware for an ESP8266 that:
 
-1. Opens a setup page (WiFiManager) where you enter your WiFi, a pool address, a port, a worker password and a wallet address. The settings are saved to EEPROM.
-2. Connects to the pool over TCP and speaks Stratum v1 (`mining.subscribe`, `mining.authorize`, `mining.notify`, `mining.set_difficulty`, `mining.submit`).
-3. Builds an 80-byte block header from the job, runs double SHA-256 on it for each nonce, and compares the result with a target.
-4. Prints hash rate, hash count and share counts to the serial port every 10 seconds.
+1. Opens a setup page (WiFiManager) where you enter your WiFi, a pool host, a port, a worker password and your wallet address. The settings are saved to EEPROM with a magic number, so a blank chip starts with empty settings.
+2. Connects to the pool over TCP and speaks Stratum v1: `mining.subscribe` (reads extranonce1 and the extranonce2 size from the reply), `mining.authorize`, `mining.set_difficulty`, `mining.notify` and `mining.submit`.
+3. For each job, builds the coinbase (coinb1 + extranonce1 + extranonce2 + coinb2), hashes it, folds in the merkle branch, and builds the 80-byte block header.
+4. Counts the nonce up from 0, runs double SHA-256 on the header for each nonce, and compares the hash with the share target from the pool difficulty (difficulty 1 = `0x00000000FFFF0000...0000`).
+5. Submits a hash that meets the target with the same extranonce2 that went into the coinbase. A share counts as accepted only when the pool says so.
+6. Prints hash rate, hash count, accepted/rejected shares and pool difficulty to the serial port every 10 seconds.
 
-## The "Dijkstra" experiment
+## How it works
 
-The code picks where to start each batch of nonces with a small graph search named after Dijkstra's algorithm. The idea was to try "promising" nonce ranges first.
+```mermaid
+flowchart TD
+  subgraph Setup["Setup (once per boot)"]
+    A[Boot] --> B[(EEPROM config)]
+    B --> C{"Pool, port, wallet set?"}
+    C -- yes --> E[Join saved WiFi]
+    C -- no --> D[Setup page in a browser]
+    D -. save .-> B
+    D --> F{"WiFi up and config set?"}
+    E --> F
+    F -- no --> R[Restart] --> A
+  end
+  subgraph Conn["Pool connection (every loop)"]
+    L{Pool connected?}
+    L -- no --> K["Connect (stratum+tcp:// removed), send mining.subscribe"]
+  end
+  P[["Pool (Stratum v1)"]]
+  F -- yes --> L
+  K --> P
+  L -- "yes: read messages" --> P
+  P -- "subscribe reply: extranonce1, extranonce2 size" --> S[Send mining.authorize] --> P
+  P -- mining.set_difficulty --> T[Target from difficulty]
+  P -- mining.notify --> N[Build coinbase, merkle root, header]
+  N --> V{Job valid?}
+  V -- no --> X[Ignore job]
+  subgraph Mine["Hash loop (256 nonces per loop)"]
+    H[Double SHA-256 of header with nonce] --> Q{Hash at or below target?}
+    Q -- yes --> U["mining.submit (same extranonce2)"]
+    Q -- no --> I[Next nonce]
+    U --> I --> H
+  end
+  V -- yes --> H
+  T -.-> Q
+  U --> P
+  P -- submit reply --> W[Count accepted or rejected]
+```
 
-**It cannot work, and this repo keeps it as a lesson.** SHA-256 output behaves like a uniform random value. Whether one nonce wins tells you nothing about any other nonce, so the order in which you try nonces cannot change the expected number of hashes per share. A plain counter is as good as any clever order, and it never tests the same nonce twice. The notes in [ESP8266_Bitcoin_DIJKSTRA.md](ESP8266_Bitcoin_DIJKSTRA.md) describe the original idea.
+## The "Dijkstra" experiment (removed)
+
+An early version picked where to start each batch of nonces with a small graph search named after Dijkstra's algorithm. It could not work: SHA-256 output behaves like a uniform random value, so the order in which you try nonces cannot change the expected number of hashes per share. It also hashed some nonces twice. The code is gone; each job now uses a plain counter. [ESP8266_Bitcoin_DIJKSTRA.md](ESP8266_Bitcoin_DIJKSTRA.md) explains why.
 
 ## Hardware and software
 
@@ -37,25 +77,34 @@ The code picks where to start each batch of nonces with a small graph search nam
 ## Set it up
 
 1. Open `ESP8266_miner_optimized.ino`, select your ESP8266 board and upload.
-2. Join the setup network `ESP8266-Miner-Setup` and fill in the WiFi, pool and wallet fields.
-3. Open the serial monitor at 115200 baud to watch it connect and hash.
+2. Open the serial monitor at 115200 baud. It prints the setup network name (`ESP8266-Miner-Setup`) and its password (`miner-` plus the chip ID).
+3. Join the setup network and fill in the WiFi, pool host, port and **your own** wallet address. A `stratum+tcp://` prefix on the host is removed before connecting.
+4. Without a wallet address the miner does not mine: it opens the setup page again on every boot.
 
-The difficulty setting chooses the target: `0` and `1` use built-in values, `2` uses the difficulty the pool sends.
+## Test
+
+The protocol code (`stratum.h`, `stratum.cpp`) has no Arduino types, so it builds on a PC. The test needs `g++` and OpenSSL (`libssl-dev`):
+
+```
+./test.sh
+```
+
+It checks hex decoding, coinbase assembly, the merkle root, the block header, the difficulty target and the target compare. The header test hashes the real Bitcoin genesis block and block 1 and must get their known block hashes. The genesis test also rebuilds the genesis merkle root from its coinbase. The merkle branch tests use values computed in the test from first principles, not a real multi-transaction block.
 
 ## Known issues
 
-These were found in a code review and are being fixed:
-
-- The pool will reject every share. The merkle root ignores the extranonce and the merkle branch, the subscribe reply is never read, the submitted extranonce2 is a fixed value, and the target is compared in the wrong byte order.
-- The built-in targets for difficulty `0` and `1` are copies of block hashes, not real targets.
-- A share is counted as accepted before the pool replies, and again when it replies.
-- The setup page password is fixed in the source (`12345678`), and the default wallet is a well-known address that does not belong to you. Enter your own.
+- The setup page password comes from the chip ID. The chip ID is the last 3 bytes of the MAC address, which the setup network broadcasts, so someone nearby who knows this scheme can work it out. Keep the setup page closed when you do not use it.
+- The setup page fields show the built-in defaults, not your saved values. If you open it again, enter the wallet again.
+- The firmware has not been compiled in this repo's checks (there is no ESP8266 toolchain in the test). Only the protocol code is tested, on a PC.
 
 ## Layout
 
 ```
-ESP8266_miner_optimized.ino     the firmware
-ESP8266_Bitcoin_DIJKSTRA.md     notes on the nonce-ordering idea
+ESP8266_miner_optimized.ino     the firmware (WiFi, setup page, pool connection, hash loop)
+stratum.h, stratum.cpp          protocol logic: coinbase, merkle root, header, target
+test/test_stratum.cpp           host test with real Bitcoin block vectors
+test.sh                         builds and runs the host test
+ESP8266_Bitcoin_DIJKSTRA.md     why the nonce-ordering idea was removed
 LICENSE                         MIT
 ```
 
