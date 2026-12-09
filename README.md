@@ -1,8 +1,9 @@
-<h1 align="center">ESP8266 Bitcoin Miner (learning project)</h1>
-
 <p align="center">
-  <b>A Bitcoin Stratum client on a small WiFi microcontroller, built to learn how pool mining works.</b>
+  <img src="docs/assets/logo.jpg" alt="Logo: the letter S with an ESP32 board, wires and an SSD" width="180">
 </p>
+
+<h1 align="center">ESP8266 Bitcoin Miner (learning project)</h1>
+<p align="center"><b>A Bitcoin Stratum client on a small WiFi microcontroller, built to learn how pool mining works.</b></p>
 
 <p align="center">
   <img alt="ESP8266" src="https://img.shields.io/badge/board-ESP8266-E7352C?logo=espressif&logoColor=white">
@@ -23,6 +24,45 @@ Firmware for an ESP8266 that:
 4. Counts the nonce up from 0, runs double SHA-256 on the header for each nonce, and compares the hash with the share target from the pool difficulty (difficulty 1 = `0x00000000FFFF0000...0000`).
 5. Submits a hash that meets the target with the same extranonce2 that went into the coinbase. A share counts as accepted only when the pool says so.
 6. Prints hash rate, hash count, accepted/rejected shares and pool difficulty to the serial port every 10 seconds.
+
+## How it works
+
+```mermaid
+flowchart TD
+  subgraph Setup["Setup (once per boot)"]
+    A[Boot] --> B[(EEPROM config)]
+    B --> C{"Pool, port, wallet set?"}
+    C -- yes --> E[Join saved WiFi]
+    C -- no --> D[Setup page in a browser]
+    D -. save .-> B
+    D --> F{"WiFi up and config set?"}
+    E --> F
+    F -- no --> R[Restart] --> A
+  end
+  subgraph Conn["Pool connection (every loop)"]
+    L{Pool connected?}
+    L -- no --> K["Connect (stratum+tcp:// removed), send mining.subscribe"]
+  end
+  P[["Pool (Stratum v1)"]]
+  F -- yes --> L
+  K --> P
+  L -- "yes: read messages" --> P
+  P -- "subscribe reply: extranonce1, extranonce2 size" --> S[Send mining.authorize] --> P
+  P -- mining.set_difficulty --> T[Target from difficulty]
+  P -- mining.notify --> N[Build coinbase, merkle root, header]
+  N --> V{Job valid?}
+  V -- no --> X[Ignore job]
+  subgraph Mine["Hash loop (256 nonces per loop)"]
+    H[Double SHA-256 of header with nonce] --> Q{Hash at or below target?}
+    Q -- yes --> U["mining.submit (same extranonce2)"]
+    Q -- no --> I[Next nonce]
+    U --> I --> H
+  end
+  V -- yes --> H
+  T -.-> Q
+  U --> P
+  P -- submit reply --> W[Count accepted or rejected]
+```
 
 ## The "Dijkstra" experiment (removed)
 
